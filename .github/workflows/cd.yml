@@ -1,0 +1,51 @@
+name: 🚀 CD - Build & Deploy FastAPI App
+
+on:
+  push:
+    tags:
+      - "v*.*.*"   # e.g., v1.0.0
+
+jobs:
+  deploy:
+    name: 🐳 Build & Deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # Needed for GHCR
+      id-token: write
+
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+      IMAGE_LATEST: ghcr.io/${{ github.repository }}:latest
+
+    steps:
+      - name: 🧰 Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🐳 Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: 🏗️ Build & Push Docker Image
+        run: |
+          docker build -t $IMAGE_NAME -t $IMAGE_LATEST .
+          docker push $IMAGE_NAME
+          docker push $IMAGE_LATEST
+
+      - name: 📦 Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            cd ~/apps/ci-cd-fastapi || mkdir -p ~/apps/ci-cd-fastapi && cd ~/apps/ci-cd-fastapi
+            cat > docker-compose.yml <<'EOF'
+            services:
+              web:
+                image: $IMAGE_LATEST
+                restart: unless-stopped
+                ports:
+                  - "8000:8000"
+            EOF
+            docker compose pull
+            docker compose up -d
